@@ -15,15 +15,15 @@ Traceback (most recent call last):
 ValueError: boom
 something odd happened                      (stderr)
 
-after (logs/app.log):
-DEBUG 2026-03-03 21:07:45.250 app | db connect  {"level":"debug","msg":"db connect","host":"db","password":"<masked>"}
-INFO  2026-03-03 21:07:45.251 app | GET /api/me Authorization: <masked>
-INFO  2026-03-03 21:07:45.251 app | 127.0.0.1 "GET /health HTTP/1.1" 200
-INFO  2026-03-03 21:07:45.252 app | Traceback (most recent call last):
+after (logs/logtidy-demo-1.log, from a CI run):
+DEBUG 2026-12-31 06:01:25.021 logtidy-demo-1 | db connect  {"level":"debug","msg":"db connect","host":"db","password":"<masked>"}
+INFO  2026-12-31 06:01:25.021 logtidy-demo-1 | GET /api/me Authorization: <masked>
+INFO  2026-12-31 06:01:25.021 logtidy-demo-1 | 127.0.0.1 "GET /health HTTP/1.1" 200
+INFO  2026-12-31 06:01:25.021 logtidy-demo-1 | Traceback (most recent call last):
           |   File "app.py", line 10, in <module>
           |     main()
           | ValueError: boom
-ERROR 2026-03-03 21:07:45.253 app | something odd happened
+ERROR 2026-12-31 06:01:25.021 logtidy-demo-1 | something odd happened
 ```
 
 ## Why
