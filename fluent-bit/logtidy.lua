@@ -30,6 +30,10 @@ local SECRET_KEYS = {
 -- Remove timestamps that apps embed in the message (e.g. access logs): the line already has one.
 local STRIP_EMBEDDED_TIMESTAMPS = true
 
+-- Longer events are cut before masking: bounded CPU per record, and nothing after the cut can
+-- leak because it is never written. 0 = no limit.
+local MAX_EVENT_BYTES = tonumber(os.getenv("LOGTIDY_MAX_EVENT_BYTES") or "") or 65536
+
 -- Output file. Default: one file per container, <container name>.log.
 -- Containers with the Docker label  logtidy.file=<name>  share  <name>.log  (e.g. replicas of one
 -- service). The fluentd log driver must pass the label on:  log option  labels: "logtidy.file".
@@ -116,7 +120,11 @@ function tidy(tag, timestamp, record)
   local stream = record["source"] or "stdout"
   local name = (record["container_name"] or tag):gsub("^/", "")
 
-  local msg = mask(raw:gsub("\r", ""))
+  raw = raw:gsub("\r", "")
+  if MAX_EVENT_BYTES > 0 and #raw > MAX_EVENT_BYTES then
+    raw = raw:sub(1, MAX_EVENT_BYTES) .. string.format(" ...<cut %d bytes>", #raw - MAX_EVENT_BYTES)
+  end
+  local msg = mask(raw)
   if STRIP_EMBEDDED_TIMESTAMPS then msg = msg:gsub(ACCESS_LOG_TS, "") end
 
   local level, text = from_json(msg)

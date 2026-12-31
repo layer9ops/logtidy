@@ -56,6 +56,9 @@ check("file: logtidy.file label groups containers", file_of({ container_name = "
 check("file: label with .log is not doubled", file_of({ container_name = "/x", ["logtidy.file"] = "svc.log" }) == "svc.log")
 check("file: unsafe characters replaced", file_of({ container_name = "/x", ["logtidy.file"] = "../a b" }) == ".._a_b.log")
 
+l = run(string.rep("a", 70000) .. " password=Sup3rS3cret")
+check("very long event is cut before masking", #l < 66000 and has(l, "...<cut ") and not has(l, "Sup3rS3cret"))
+
 local _, c = tidy("t", 0, { container_name = "/app" })
 check("record without log is passed through", c == 0)
 

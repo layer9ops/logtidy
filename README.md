@@ -63,6 +63,7 @@ flowchart LR
 | the last container of the file was removed (`docker compose down`, `docker rm`) | right away, after a short flush grace |
 | the last running container stopped and none started again | after `DOWN_WINDOW_SECONDS` (default 10) |
 | a quick restart within the window | not at all: the same file continues |
+| the container was recreated (`up --force-recreate`, a new image) | right away: the new container gets a new file |
 | some replicas of a group stopped, at least one still runs | not at all: the file stays open, and restarted replicas keep writing to it |
 
 The window is what makes restarts safe. Without it, every restart would chop the log into pieces, or a fast stop/start would race with the rename.
@@ -70,6 +71,7 @@ The window is what makes restarts safe. Without it, every restart would chop the
 Two safety rules keep it from closing a file too early or never:
 
 - Right before finalizing, the watcher asks Docker again whether any container of that file is running. If Docker can't be reached, the file is **not** finalized and the check is retried: an API error never counts as "stopped".
+- Restart and recreate are told apart by container ID, not by name: Compose renames a container before removing it, and a new container with the old name is a new run.
 - After (re)connecting to the event stream, it rebuilds its state from the container list, so events missed during a disconnect can't leave a file open forever.
 
 Renaming is safe at any moment, because Fluent Bit's file output opens and closes the file on every flush: the next write simply creates a new file.
@@ -137,6 +139,7 @@ Each line still names the container it came from, and multi-line events are join
 | `DOWN_WINDOW_SECONDS` | watcher env | `10` |
 | `FLUSH_GRACE_SECONDS` | watcher env | `2` |
 | `LOGTIDY_STDOUT_LEVEL` / `LOGTIDY_STDERR_LEVEL` | Fluent Bit env | `INFO` / `ERROR` |
+| `LOGTIDY_MAX_EVENT_BYTES` (longer events are cut before masking; 0 = off) | Fluent Bit env | `65536` |
 | secret keys, timestamp stripping | top of `logtidy.lua` | see file |
 
 ### Size-based rotation
@@ -167,7 +170,3 @@ The end-to-end test starts real Fluent Bit, the watcher and the messy demo app. 
 ## License
 
 MIT
-
-## Write-up
-
-[Readable, secret-free Docker logs with Fluent Bit, and the traps on the way](https://dev.to/layer9ops/readable-secret-free-docker-logs-with-fluent-bit-and-the-traps-on-the-way-4ep6)

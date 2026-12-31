@@ -14,6 +14,11 @@ archive/<file>_<UTC time>.log when:
 While at least one container of a file is running, the file stays open: stopping 3 of 4
 replicas changes nothing, and when they start again they keep writing to the same file.
 
+Restart vs. recreate: the same container (same ID) starting again within the window continues
+the file. A NEW container starting while none of the file's containers runs and the file is
+waiting to be finalized (docker compose up --force-recreate, a new image version) is a new
+run: the old file is finalized at once, so two runs never end up in one file.
+
 Safety rules:
   * right before finalizing, Docker is asked again whether a container of that file is
     running; if Docker can't be reached, the file is NOT finalized and the check is retried
@@ -73,9 +78,21 @@ class Finalizer:
         self.running = collections.defaultdict(set)   # file -> ids of running containers
         self.members = collections.defaultdict(set)   # file -> ids of existing containers
         self.due = {}                                 # file -> time when it should be finalized
+        self.file_of = {}                             # container id -> file, as first seen
 
     def on_event(self, action, cid, file, now):
+        # A container keeps the file it was first seen with: Compose renames a container to
+        # <id>_<name> before removing it on recreate, and that name must not pick another file.
+        if action == "destroy":
+            file = self.file_of.pop(cid, file)
+        else:
+            file = self.file_of.setdefault(cid, file)
+
         if action == "start":
+            if cid not in self.members[file] and not self.running[file] and file in self.due:
+                del self.due[file]
+                log(f"{file}: a new container replaced the previous run, finalizing the old file now")
+                self.finalize(file)
             self.members[file].add(cid)
             self.running[file].add(cid)
             if self.due.pop(file, None) is not None:
@@ -104,7 +121,10 @@ class Finalizer:
         old_files = set(self.members)
         self.running = collections.defaultdict(set)
         self.members = collections.defaultdict(set)
+        known, self.file_of = self.file_of, {}
         for cid, file, is_running in containers:
+            file = known.get(cid, file)
+            self.file_of[cid] = file
             self.members[file].add(cid)
             if is_running:
                 self.running[file].add(cid)

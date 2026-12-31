@@ -120,6 +120,38 @@ class FinalizerTest(unittest.TestCase):
         self.f.tick(12)
         self.assertEqual(self.done, ["app.log"])
 
+    # --- restart vs. recreate
+    def test_recreate_within_the_grace_starts_a_new_file(self):
+        self.ev("start", "old", 0)
+        self.ev("die", "old", 10)
+        self.ev("destroy", "old", 10.5, file="0123abcd_app.log")   # renamed by Compose first
+        self.ev("start", "new", 11)
+        self.assertEqual(self.done, ["app.log"], "old run finalized before the new one writes")
+        self.f.tick(100)
+        self.assertEqual(self.done, ["app.log"], "the new run's file stays open")
+
+    def test_recreate_new_container_starts_before_the_old_one_is_removed(self):
+        self.ev("start", "old", 0)
+        self.ev("die", "old", 10)
+        self.ev("start", "new", 11)
+        self.assertEqual(self.done, ["app.log"])
+        self.ev("destroy", "old", 12, file="0123abcd_app.log")
+        self.f.tick(100)
+        self.assertEqual(self.done, ["app.log"])
+
+    def test_rolling_recreate_of_a_group_keeps_the_file(self):
+        for c in "ab":
+            self.ev("start", c, 0)
+        self.ev("die", "a", 10)
+        self.ev("destroy", "a", 10)
+        self.ev("start", "a2", 11)           # "b" is still running
+        self.f.tick(100)
+        self.assertEqual(self.done, [])
+
+    def test_first_start_of_a_new_container_finalizes_nothing(self):
+        self.ev("start", "a", 0)
+        self.assertEqual(self.done, [])
+
     # --- safety
     def test_recheck_before_finalizing(self):
         self.ev("die", "a", 0)

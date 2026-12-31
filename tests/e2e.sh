@@ -63,6 +63,13 @@ docker compose restart -t 1 demo
 sleep $((DOWN_WINDOW_SECONDS + FLUSH_GRACE_SECONDS + 4))
 check "quick restart keeps writing to the same file" "[ -e '$F' ] && [ \"\$(ls logs/archive | wc -l)\" -eq $ARCH ]"
 
+ARCH=$(ls logs/archive | wc -l)
+docker compose up -d --force-recreate -t 1 demo
+wait_for "recreated container starts a new file" \
+  "[ \"\$(ls logs/archive | wc -l)\" -eq $((ARCH + 1)) ] && complete '$F'" 30 \
+  && ok "recreated container starts a new file"
+check "the new file holds only the new run" "[ \"\$(grep -c '| ready\$' '$F')\" -eq 1 ]"
+
 # stop first (die starts the 8 s window), then remove: destroy must cut the wait to the flush grace
 docker compose stop -t 1 demo >/dev/null 2>&1
 START=$(date +%s)
