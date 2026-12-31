@@ -1,0 +1,38 @@
+# logtidy demo:  docker compose up -d   then look into ./logs/
+#
+# Any container can use logtidy: give it the same "logging" block as "demo" below.
+services:
+  fluent-bit:
+    image: fluent/fluent-bit:3.2
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:24224:24224"      # the Docker daemon connects here; localhost only
+    volumes:
+      - ./fluent-bit:/fluent-bit/etc:ro
+      - ./logs:/logs
+
+  watcher:
+    image: python:3.12-alpine
+    restart: unless-stopped
+    command: ["python", "-u", "/app/watcher.py"]
+    environment:
+      LOG_DIR: /logs
+      DOWN_WINDOW_SECONDS: "${DOWN_WINDOW_SECONDS:-10}"
+      FLUSH_GRACE_SECONDS: "${FLUSH_GRACE_SECONDS:-2}"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./watcher:/app:ro
+      - ./logs:/logs
+
+  demo:
+    image: alpine:3.20
+    command: ["/demo/messy-app.sh"]
+    volumes:
+      - ./demo:/demo:ro
+    depends_on: [fluent-bit]
+    logging:
+      driver: fluentd
+      options:
+        fluentd-address: "127.0.0.1:24224"
+        fluentd-async: "true"          # don't fail to start if Fluent Bit is not up yet
+        tag: "{{.Name}}.log"           # file name: ./logs/<container name>.log
