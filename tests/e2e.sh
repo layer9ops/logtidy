@@ -56,8 +56,10 @@ docker compose restart -t 1 demo
 sleep $((DOWN_WINDOW_SECONDS + FLUSH_GRACE_SECONDS + 4))
 check "quick restart keeps writing to the same file" "[ -e '$F' ] && [ \"\$(ls logs/archive | wc -l)\" -eq $ARCH ]"
 
+# stop first (die starts the 8 s window), then remove: destroy must cut the wait to the flush grace
+docker compose stop -t 1 demo >/dev/null 2>&1
 START=$(date +%s)
-docker compose rm -sf -t 1 demo >/dev/null
+docker compose rm -f demo >/dev/null 2>&1
 wait_for "removed container finalized" "[ ! -e '$F' ]" 20 && {
   ELAPSED=$(( $(date +%s) - START ))
   check "removal finalizes without waiting for the down window (${ELAPSED}s)" "[ $ELAPSED -lt $((DOWN_WINDOW_SECONDS - 1)) ]"

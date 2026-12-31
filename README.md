@@ -53,7 +53,7 @@ flowchart LR
 **Fluent Bit** receives logs from Docker's `fluentd` logging driver and runs them through three filters:
 
 1. puts back together lines that Docker split into 16 KB "partial" messages;
-2. joins Python tracebacks, Java stack traces and indented continuation lines (multi-line SQL, pretty-printed JSON) into one event;
+2. joins indented continuation lines into one event: Python tracebacks (including the final `…Error:` line), Java stack traces with `Caused by:`, multi-line SQL, pretty-printed JSON;
 3. [`logtidy.lua`](fluent-bit/logtidy.lua) masks secrets, picks the level, stamps UTC time with milliseconds and formats the line.
 
 **The watcher** ([`watcher.py`](watcher/watcher.py), Python standard library only) follows Docker container events and moves a container's file to `logs/archive/`:
@@ -103,10 +103,11 @@ Run `fluent-bit` and `watcher` from [`docker-compose.yml`](docker-compose.yml), 
       options:
         fluentd-address: "127.0.0.1:24224"
         fluentd-async: "true"
+        fluentd-sub-second-precision: "true"
         tag: "{{.Name}}.log"
 ```
 
-`fluentd-async` lets containers start even if Fluent Bit is not up yet. Since Docker 20.10, `docker logs` keeps working with the fluentd driver thanks to dual logging.
+`fluentd-async` lets containers start even if Fluent Bit is not up yet; `fluentd-sub-second-precision` keeps milliseconds (Docker sends whole seconds by default). Since Docker 20.10, `docker logs` keeps working with the fluentd driver thanks to dual logging.
 
 | Setting | Where | Default |
 |---|---|---|
