@@ -167,3 +167,7 @@ The end-to-end test starts real Fluent Bit, the watcher and the messy demo app. 
 ## License
 
 MIT
+
+## Write-up
+
+[Readable, secret-free Docker logs with Fluent Bit, and the traps on the way](https://dev.to/layer9ops/readable-secret-free-docker-logs-with-fluent-bit-and-the-traps-on-the-way-4ep6)
