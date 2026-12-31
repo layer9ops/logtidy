@@ -42,6 +42,10 @@ check "traceback joined into one entry" "grep -A1 '| Traceback (most recent call
 check "indented SQL joined into one entry" "grep -A1 '| executing query' '$F' | grep -qE '^ +\| +INSERT INTO records'"
 check "stderr with a level keeps it" "grep -qE '^WARN .*\| disk almost full\$' '$F'"
 check "stderr without a level becomes ERROR" "grep -qE '^ERROR .*\| something odd happened\$' '$F'"
+check "each traceback appears once" "[ \"\$(grep -c '| Traceback' '$F')\" -eq \"\$(grep -c '| ready\$' '$F')\" ]"
+check "final exception line stays inside the traceback" "! grep -qE '^[A-Z]+ .*\| ValueError: boom\$' '$F'"
+check "timestamps carry milliseconds" "grep -vE '^ ' '$F' | grep -qvE ' [0-9:]{8}\.000 '"
+echo "----- sample of $F"; cat "$F"; echo "-----"
 
 echo "== lifecycle"
 docker compose stop -t 1 demo
