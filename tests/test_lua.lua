@@ -50,6 +50,12 @@ for x in (l .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = x end
 check("multi-line: 3 lines", #lines == 3)
 check("multi-line: continuation prefix", lines[2] == "          |     INSERT INTO t (a)")
 
+local function file_of(rec) rec.log = rec.log or "x"; local _, _, r = tidy("t", 0, rec); return r.file end
+check("file: one per container by default", file_of({ container_name = "/app" }) == "app.log")
+check("file: logtidy.file label groups containers", file_of({ container_name = "/svc-2", ["logtidy.file"] = "svc" }) == "svc.log")
+check("file: label with .log is not doubled", file_of({ container_name = "/x", ["logtidy.file"] = "svc.log" }) == "svc.log")
+check("file: unsafe characters replaced", file_of({ container_name = "/x", ["logtidy.file"] = "../a b" }) == ".._a_b.log")
+
 local _, c = tidy("t", 0, { container_name = "/app" })
 check("record without log is passed through", c == 0)
 

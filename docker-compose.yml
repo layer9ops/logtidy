@@ -1,6 +1,16 @@
 # logtidy demo:  docker compose up -d   then look into ./logs/
 #
-# Any container can use logtidy: give it the same "logging" block as "demo" below.
+# Any container can use logtidy: give it the "logging: *logtidy" block, as "demo" and "workers" do.
+
+x-logtidy: &logtidy
+  driver: fluentd
+  options:
+    fluentd-address: "127.0.0.1:24224"
+    fluentd-async: "true"                  # don't fail to start if Fluent Bit is not up yet
+    fluentd-sub-second-precision: "true"   # millisecond timestamps (default: whole seconds)
+    tag: "ctr.{{.Name}}"                   # keep as is: the file name is decided in Fluent Bit
+    labels: "logtidy.file"                 # pass the optional grouping label on to Fluent Bit
+
 services:
   fluent-bit:
     image: fluent/fluent-bit:3.2
@@ -24,16 +34,23 @@ services:
       - ./watcher:/app:ro
       - ./logs:/logs
 
+  # one container -> ./logs/<container name>.log
   demo:
     image: alpine:3.20
     command: ["/demo/messy-app.sh"]
     volumes:
       - ./demo:/demo:ro
     depends_on: [fluent-bit]
-    logging:
-      driver: fluentd
-      options:
-        fluentd-address: "127.0.0.1:24224"
-        fluentd-async: "true"          # don't fail to start if Fluent Bit is not up yet
-        fluentd-sub-second-precision: "true"   # millisecond timestamps (default: whole seconds)
-        tag: "{{.Name}}.log"           # file name: ./logs/<container name>.log
+    logging: *logtidy
+
+  # two replicas -> one shared ./logs/workers.log, finalized only when both have stopped
+  workers:
+    image: alpine:3.20
+    command: ["/demo/messy-app.sh"]
+    volumes:
+      - ./demo:/demo:ro
+    depends_on: [fluent-bit]
+    scale: 2
+    labels:
+      logtidy.file: workers
+    logging: *logtidy

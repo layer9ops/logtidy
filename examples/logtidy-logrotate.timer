@@ -1,0 +1,17 @@
+# /etc/systemd/system/logtidy-logrotate.timer
+#   systemctl daemon-reload && systemctl enable --now logtidy-logrotate.timer
+#   systemctl list-timers logtidy-logrotate.timer      # NEXT must show a time, not "n/a"
+#
+# Wall-clock schedule on purpose. The tempting OnBootSec= + OnUnitActiveSec= pair counts from
+# the previous run of the service; after some reboots the timer can end up "active (elapsed)"
+# with no next run at all, and the files grow without limit until someone notices.
+[Unit]
+Description=Rotate logtidy log files every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5
+Persistent=true
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

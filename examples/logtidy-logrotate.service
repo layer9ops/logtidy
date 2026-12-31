@@ -1,0 +1,7 @@
+# /etc/systemd/system/logtidy-logrotate.service
+[Unit]
+Description=Rotate logtidy log files by size
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/logrotate --state /var/lib/logrotate/logtidy.status /etc/logtidy/logrotate.conf

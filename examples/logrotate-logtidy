@@ -1,14 +1,20 @@
-# Size/time-based rotation on top of the watcher's lifecycle-based finalization.
-# Copy to /etc/logrotate.d/logtidy and adjust the path.
+# Size-based rotation on top of the watcher's lifecycle-based finalization.
+#
+# Install as /etc/logtidy/logrotate.conf (NOT in /etc/logrotate.d/: the system's daily logrotate
+# would process it as well, with its own state file) and run it from the systemd timer next to
+# this file. Adjust the path.
+#
 # - "*.log" matches only active files: the watcher moves finished ones to archive/.
-# - No copytruncate needed: Fluent Bit reopens the file on every flush.
+# - No copytruncate: Fluent Bit reopens the file on every flush, so a plain rename is safe and
+#   loses nothing (copytruncate drops whatever is written between the copy and the truncate).
+# - Archive names follow the watcher's scheme: <file>_YYYY_MM_DD_HH_MM_SS.log
 /srv/logtidy/logs/*.log {
-    daily
-    maxsize 100M
-    rotate 14
+    size 100M
+    rotate 50
     olddir archive
     dateext
     dateformat _%Y_%m_%d_%H_%M_%S
+    extension .log
     missingok
     notifempty
     nocreate

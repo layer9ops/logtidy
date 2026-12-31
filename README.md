@@ -44,7 +44,7 @@ flowchart LR
         direction TB
         P[reassemble lines<br/>Docker split at 16 KB] --> M[join tracebacks and<br/>indented blocks] --> L["logtidy.lua<br/>mask · level · UTC time · format"]
     end
-    FB --> F["logs/&lt;container&gt;.log"]
+    FB --> F["logs/&lt;container&gt;.log<br/>or logs/&lt;group&gt;.log"]
     D[(Docker events)] --> W[watcher]
     W -->|"stopped and not back within<br/>DOWN_WINDOW, or removed"| A["logs/archive/&lt;container&gt;_&lt;time&gt;.log"]
     F -.-> A
@@ -54,17 +54,23 @@ flowchart LR
 
 1. puts back together lines that Docker split into 16 KB "partial" messages;
 2. joins indented continuation lines into one event: Python tracebacks (including the final `…Error:` line), Java stack traces with `Caused by:`, multi-line SQL, pretty-printed JSON;
-3. [`logtidy.lua`](fluent-bit/logtidy.lua) masks secrets, picks the level, stamps UTC time with milliseconds and formats the line.
+3. [`logtidy.lua`](fluent-bit/logtidy.lua) masks secrets, picks the level, stamps UTC time with milliseconds, formats the line and decides which file it goes to.
 
-**The watcher** ([`watcher.py`](watcher/watcher.py), Python standard library only) follows Docker container events and moves a container's file to `logs/archive/`:
+**The watcher** ([`watcher.py`](watcher/watcher.py), Python standard library only) follows Docker container events and moves a file to `logs/archive/` once **every** container writing to it is gone:
 
 | What happened | When the file is finalized |
 |---|---|
-| `docker compose down`, `docker rm` (`destroy` event) | right away, after a short flush grace |
-| the container stopped (`die`) and did not start again | after `DOWN_WINDOW_SECONDS` (default 10) |
+| the last container of the file was removed (`docker compose down`, `docker rm`) | right away, after a short flush grace |
+| the last running container stopped and none started again | after `DOWN_WINDOW_SECONDS` (default 10) |
 | a quick restart within the window | not at all: the same file continues |
+| some replicas of a group stopped, at least one still runs | not at all: the file stays open, and restarted replicas keep writing to it |
 
 The window is what makes restarts safe. Without it, every restart would chop the log into pieces, or a fast stop/start would race with the rename.
+
+Two safety rules keep it from closing a file too early or never:
+
+- Right before finalizing, the watcher asks Docker again whether any container of that file is running. If Docker can't be reached, the file is **not** finalized and the check is retried: an API error never counts as "stopped".
+- After (re)connecting to the event stream, it rebuilds its state from the container list, so events missed during a disconnect can't leave a file open forever.
 
 Renaming is safe at any moment, because Fluent Bit's file output opens and closes the file on every flush: the next write simply creates a new file.
 
@@ -95,7 +101,7 @@ docker compose down
 
 ## Use it with your containers
 
-Run `fluent-bit` and `watcher` from [`docker-compose.yml`](docker-compose.yml), then give each container this logging block:
+Run `fluent-bit` and `watcher` from [`docker-compose.yml`](docker-compose.yml), then give each container this logging block (the compose file defines it once as `x-logtidy`):
 
 ```yaml
     logging:
@@ -104,8 +110,25 @@ Run `fluent-bit` and `watcher` from [`docker-compose.yml`](docker-compose.yml), 
         fluentd-address: "127.0.0.1:24224"
         fluentd-async: "true"
         fluentd-sub-second-precision: "true"
-        tag: "{{.Name}}.log"
+        tag: "ctr.{{.Name}}"
+        labels: "logtidy.file"
 ```
+
+Logging options only apply to new containers: after changing them, recreate the containers (`docker compose up -d --force-recreate`); `restart` keeps the old settings.
+
+### Several containers, one file
+
+By default every container gets its own `logs/<container name>.log`. To make replicas of one service share a file, label them:
+
+```yaml
+  worker:
+    scale: 4
+    labels:
+      logtidy.file: worker        # -> logs/worker.log
+    logging: *logtidy
+```
+
+Each line still names the container it came from, and multi-line events are joined per container before they reach the shared file, so a traceback from one replica never swallows lines from another. The file is finalized only when all four have stopped.
 
 `fluentd-async` lets containers start even if Fluent Bit is not up yet; `fluentd-sub-second-precision` keeps milliseconds (Docker sends whole seconds by default). Since Docker 20.10, `docker logs` keeps working with the fluentd driver thanks to dual logging.
 
@@ -116,21 +139,28 @@ Run `fluent-bit` and `watcher` from [`docker-compose.yml`](docker-compose.yml), 
 | `LOGTIDY_STDOUT_LEVEL` / `LOGTIDY_STDERR_LEVEL` | Fluent Bit env | `INFO` / `ERROR` |
 | secret keys, timestamp stripping | top of `logtidy.lua` | see file |
 
-For size- or time-based rotation on top of this, see [`examples/logrotate-logtidy`](examples/logrotate-logtidy). `logs/*.log` only ever matches active files, because finished ones are in `archive/`.
+### Size-based rotation
+
+Lifecycle finalization doesn't limit the size of a file whose containers run for weeks. For that, [`examples/`](examples) has a logrotate config and a systemd timer that runs it every 5 minutes:
+
+- `logs/*.log` only ever matches active files, because finished ones are in `archive/`;
+- a plain rename instead of `copytruncate`, which loses whatever is written between the copy and the truncate;
+- its own config and state file, outside `/etc/logrotate.d/`, so the system's daily run doesn't process the same files;
+- a wall-clock timer (`OnCalendar=*:0/5`) rather than `OnBootSec` + `OnUnitActiveSec`, which can end up with no next run after a reboot.
 
 ## Tests
 
 ```bash
 lua5.1 tests/test_lua.lua                    # masking and formatting, no Fluent Bit needed
 python3 -m unittest discover -s tests        # watcher decisions with a fake clock
-./tests/e2e.sh                               # the whole thing in Docker
+./tests/e2e.sh                               # the whole thing in Docker, ~2 minutes
 ```
 
-The end-to-end test starts real Fluent Bit, the watcher and the messy demo app. It checks that no secret survives, the format of every line, joined tracebacks and SQL, and the lifecycle: stop → finalized after the window, quick restart → same file, removal → finalized without waiting. CI runs all three on every push.
+The end-to-end test starts real Fluent Bit, the watcher and the messy demo app. It checks that no secret survives, the format of every line, joined tracebacks and SQL, and the lifecycle: stop → finalized after the window, quick restart → same file, removal → finalized without waiting. Two replicas then share one file: stopping one leaves it open, a restarted replica keeps writing to it, stopping both finalizes it exactly once. CI runs all three on every push.
 
 ## Limitations
 
-- Container names are the file names, so give long-lived services stable names (Compose does).
+- Container names (or `logtidy.file` labels) are the file names, so give long-lived services stable names (Compose does).
 - Level detection is heuristic: the first level word in the first 64 characters, or the JSON `level` field.
 - Masking is pattern-based (see above).
 

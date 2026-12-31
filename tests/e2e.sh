@@ -69,5 +69,28 @@ wait_for "removed container finalized" "[ ! -e '$F' ]" 20 && {
   check "removal finalizes without waiting for the down window (${ELAPSED}s)" "[ $ELAPSED -lt $((DOWN_WINDOW_SECONDS - 1)) ]"
 }
 
+echo "== replicas sharing one file (label logtidy.file=workers)"
+docker compose up -d workers
+G=logs/workers.log
+read -r W1 W2 <<<"$(docker compose ps -a --format '{{.Name}}' workers | sort | tr '\n' ' ')"
+echo "== replicas $W1 $W2 -> $G"
+wait_for "both replicas reached the shared file" "[ \"\$(grep -c '| ready\$' '$G' 2>/dev/null)\" -ge 2 ]" 30
+check "both replicas write to one file" "grep -q ' $W1 | ' '$G' && grep -q ' $W2 | ' '$G'"
+check "no per-replica files" "[ ! -e 'logs/$W1.log' ] && [ ! -e 'logs/$W2.log' ]"
+check "tracebacks of replicas are not mixed up" "[ \"\$(grep -c '| Traceback' '$G')\" -eq \"\$(grep -c '| ready\$' '$G')\" ]"
+
+docker stop -t 1 "$W1" >/dev/null
+sleep $((DOWN_WINDOW_SECONDS + FLUSH_GRACE_SECONDS + 3))
+check "one replica stopped: the shared file stays open" "[ -e '$G' ] && ! ls logs/archive/workers_*.log >/dev/null 2>&1"
+docker start "$W1" >/dev/null
+wait_for "restarted replica writes to the same file" "[ \"\$(grep -c '| ready\$' '$G' 2>/dev/null)\" -ge 3 ]" 30 \
+  && ok "restarted replica writes to the same file"
+
+docker compose stop -t 1 workers >/dev/null 2>&1
+wait_for "all replicas stopped: the shared file is finalized" \
+  "[ ! -e '$G' ] && ls logs/archive/workers_*.log >/dev/null 2>&1" 25 \
+  && ok "all replicas stopped: the shared file is finalized"
+check "finalized exactly once" "[ \"\$(ls logs/archive/workers_*.log 2>/dev/null | wc -l)\" -eq 1 ]"
+
 echo
 if [ "$FAILS" -eq 0 ]; then printf '\033[32mall checks passed\033[0m\n'; else printf '\033[31m%s check(s) failed\033[0m\n' "$FAILS"; exit 1; fi

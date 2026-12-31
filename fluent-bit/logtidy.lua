@@ -30,6 +30,12 @@ local SECRET_KEYS = {
 -- Remove timestamps that apps embed in the message (e.g. access logs): the line already has one.
 local STRIP_EMBEDDED_TIMESTAMPS = true
 
+-- Output file. Default: one file per container, <container name>.log.
+-- Containers with the Docker label  logtidy.file=<name>  share  <name>.log  (e.g. replicas of one
+-- service). The fluentd log driver must pass the label on:  log option  labels: "logtidy.file".
+-- Keep this in sync with file_for() in watcher/watcher.py.
+local FILE_LABEL = "logtidy.file"
+
 ------------------------------------------------------------------------------
 -- helpers
 ------------------------------------------------------------------------------
@@ -130,6 +136,12 @@ function tidy(tag, timestamp, record)
     out = out .. "\n" .. string.rep(" ", 6) .. "    | " .. lines[i]
   end
 
+  local file = record[FILE_LABEL]
+  if type(file) ~= "string" or file == "" then file = name end
+  file = file:gsub("[^%w%._%-]", "_")
+  if not file:find("%.log$") then file = file .. ".log" end
+
+  record["file"] = file   -- rewrite_tag turns this into the tag, the file output into the file name
   record["line"] = out
   record["log"] = msg   -- keep the masked text in the record too, never the raw one
   return 2, timestamp, record
