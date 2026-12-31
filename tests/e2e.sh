@@ -13,6 +13,9 @@ wait_for() {  # <description> <condition> <seconds>
   local i; for ((i = 0; i < $3; i++)); do eval "$2" && return 0; sleep 1; done
   bad "$1 (timed out after $3 s)"; return 1
 }
+# stdout and stderr reach Fluent Bit independently, in no guaranteed order:
+# a run is complete only when the last line of each stream is in the file
+complete() { [ -e "$1" ] && grep -q '| ready$' "$1" && grep -q '| something odd happened$' "$1"; }
 dump() {
   echo "----- compose logs"; docker compose logs --no-color --tail 50 || true
   echo "----- files"; find logs -type f -exec sh -c 'echo "== $1"; cat "$1"' _ {} \; || true
@@ -26,7 +29,7 @@ docker compose up -d demo
 NAME=$(docker compose ps -a --format '{{.Name}}' demo)
 F="logs/$NAME.log"
 echo "== container $NAME -> $F"
-wait_for "demo output reached the file" "grep -q '| ready\$' '$F' 2>/dev/null" 30
+wait_for "demo output reached the file" "complete '$F'" 30
 
 echo "== formatting and masking"
 check "no raw secret survives" \
@@ -54,7 +57,7 @@ wait_for "stopped container finalized after the down window" \
 ARCH=$(ls logs/archive | wc -l)
 
 docker compose start demo
-wait_for "new output after finalization goes to a fresh file" "grep -q '| ready\$' '$F' 2>/dev/null" 30 \
+wait_for "new output after finalization goes to a fresh file" "complete '$F'" 30 \
   && ok "new output after finalization goes to a fresh file"
 docker compose restart -t 1 demo
 sleep $((DOWN_WINDOW_SECONDS + FLUSH_GRACE_SECONDS + 4))
